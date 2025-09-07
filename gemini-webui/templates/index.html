@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini Image Generator</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+</head>
+<body>
+    <div class="container">
+        <!-- Header -->
+        <header class="header">
+            <h1><i class="fas fa-magic"></i> Gemini Image Generator</h1>
+            <div class="header-actions">
+                <button class="btn btn-secondary" onclick="toggleSettings()">
+                    <i class="fas fa-cog"></i> 设置
+                </button>
+                <button class="btn btn-secondary" onclick="toggleHistory()">
+                    <i class="fas fa-history"></i> 历史
+                </button>
+            </div>
+        </header>
+
+        <!-- Settings Panel -->
+        <div id="settingsPanel" class="panel hidden">
+            <div class="panel-content">
+                <h3>API 设置</h3>
+                <div class="form-group">
+                    <label for="apiKey">Gemini API Key:</label>
+                    <input type="password" id="apiKey" placeholder="输入您的 Gemini API Key">
+                    <button class="btn btn-primary" onclick="setApiKey()">设置 API Key</button>
+                    <button class="btn btn-secondary" onclick="verifyApi()">验证 API</button>
+                </div>
+                
+                <h3>代理设置</h3>
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="proxyEnabled"> 启用代理
+                    </label>
+                </div>
+                <div class="form-group">
+                    <label for="proxyHttp">HTTP 代理:</label>
+                    <input type="text" id="proxyHttp" placeholder="http://127.0.0.1:7890">
+                </div>
+                <div class="form-group">
+                    <label for="proxyHttps">HTTPS 代理:</label>
+                    <input type="text" id="proxyHttps" placeholder="http://127.0.0.1:7890">
+                </div>
+                <button class="btn btn-primary" onclick="setProxy()">保存代理设置</button>
+            </div>
+        </div>
+
+        <!-- History Panel -->
+        <div id="historyPanel" class="panel hidden">
+            <div class="panel-content">
+                <h3>生成历史</h3>
+                <button class="btn btn-danger" onclick="clearHistory()">清空历史</button>
+                <div id="historyList" class="history-list"></div>
+            </div>
+        </div>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- Tab Navigation -->
+            <div class="tab-navigation">
+                <button class="tab-btn active" onclick="switchTab('generate')">
+                    <i class="fas fa-image"></i> 文生图
+                </button>
+                <button class="tab-btn" onclick="switchTab('edit')">
+                    <i class="fas fa-edit"></i> 图片编辑
+                </button>
+            </div>
+
+            <!-- Text to Image Tab -->
+            <div id="generateTab" class="tab-content active">
+                <div class="form-section">
+                    <h3>文本生成图片</h3>
+                    <div class="form-group">
+                        <label for="prompt">描述您想要的图片:</label>
+                        <textarea id="prompt" rows="4" placeholder="例如：一只可爱的猫咪在花园里玩耍..."></textarea>
+                    </div>
+                    <button class="btn btn-primary" onclick="generateImage()">
+                        <i class="fas fa-magic"></i> 生成图片
+                    </button>
+                </div>
+            </div>
+
+            <!-- Image Edit Tab -->
+            <div id="editTab" class="tab-content">
+                <div class="form-section">
+                    <h3>图片编辑</h3>
+                    <div class="form-group">
+                        <label for="editPrompt">描述您想要的修改:</label>
+                        <textarea id="editPrompt" rows="4" placeholder="例如：把这张图片改成卡通风格..."></textarea>
+                    </div>
+                    <div class="form-group">
+                        <label>选择要编辑的图片:</label>
+                        <div class="upload-area" id="uploadArea">
+                            <div class="upload-content" id="uploadContent">
+                                <i class="fas fa-cloud-upload-alt"></i>
+                                <h4>拖拽图片到这里或点击选择</h4>
+                                <p>支持 JPG、PNG、WebP 格式，可选择多张图片</p>
+                                <button class="btn btn-primary" onclick="document.getElementById('imageUpload').click()">
+                                    <i class="fas fa-folder-open"></i> 选择图片
+                                </button>
+                            </div>
+                            <div class="upload-preview" id="uploadPreview"></div>
+                        </div>
+                        <input type="file" id="imageUpload" multiple accept="image/*" onchange="handleImageUpload(event)" style="display: none;">
+                        <div class="upload-info" id="uploadInfo"></div>
+                    </div>
+                    <button class="btn btn-primary" onclick="editImage()">
+                        <i class="fas fa-edit"></i> 编辑图片
+                    </button>
+                </div>
+            </div>
+
+            <!-- Progress Section -->
+            <div id="progressSection" class="progress-section hidden">
+                <div class="progress-bar">
+                    <div class="progress-fill" id="progressFill"></div>
+                </div>
+                <div class="progress-text" id="progressText">正在处理...</div>
+            </div>
+
+            <!-- Results Section -->
+            <div id="resultsSection" class="results-section hidden">
+                <h3>生成结果</h3>
+                <div id="resultsContainer" class="results-container"></div>
+            </div>
+        </main>
+
+        <!-- Status Bar -->
+        <div class="status-bar">
+            <div id="statusMessage" class="status-message">准备就绪</div>
+            <div id="apiStatus" class="api-status">
+                <i class="fas fa-circle"></i> API 状态: 未设置
+            </div>
+        </div>
+    </div>
+
+    <!-- Notification Container -->
+    <div id="notificationContainer" class="notification-container"></div>
+
+    <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+</body>
+</html>
