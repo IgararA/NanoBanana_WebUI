@@ -80,8 +80,21 @@
                         <label for="prompt">描述您想要的图片:</label>
                         <textarea id="prompt" rows="4" placeholder="例如：一只可爱的猫咪在花园里玩耍..."></textarea>
                     </div>
+                    <div class="form-group">
+                        <label for="numImages">生成数量:</label>
+                        <select id="numImages" class="form-control">
+                            <option value="1">1 张图片</option>
+                            <option value="2">2 张图片</option>
+                            <option value="4" selected>4 张图片</option>
+                            <option value="6">6 张图片</option>
+                            <option value="8">8 张图片</option>
+                        </select>
+                    </div>
                     <button class="btn btn-primary" onclick="generateImage()">
                         <i class="fas fa-magic"></i> 生成图片
+                    </button>
+                    <button class="btn btn-success" onclick="generateConcurrentImages()">
+                        <i class="fas fa-layer-group"></i> 并发生成
                     </button>
                 </div>
             </div>
@@ -93,6 +106,16 @@
                     <div class="form-group">
                         <label for="editPrompt">描述您想要的修改:</label>
                         <textarea id="editPrompt" rows="4" placeholder="例如：把这张图片改成卡通风格..."></textarea>
+                    </div>
+                    <div class="form-group">
+                        <label for="numEdits">编辑数量:</label>
+                        <select id="numEdits" class="form-control">
+                            <option value="1">1 个版本</option>
+                            <option value="2">2 个版本</option>
+                            <option value="4" selected>4 个版本</option>
+                            <option value="6">6 个版本</option>
+                            <option value="8">8 个版本</option>
+                        </select>
                     </div>
                     <div class="form-group">
                         <label>选择要编辑的图片:</label>
@@ -113,6 +136,9 @@
                     <button class="btn btn-primary" onclick="editImage()">
                         <i class="fas fa-edit"></i> 编辑图片
                     </button>
+                    <button class="btn btn-success" onclick="editConcurrentImages()">
+                        <i class="fas fa-layer-group"></i> 并发编辑
+                    </button>
                 </div>
             </div>
 
@@ -124,9 +150,39 @@
                 <div class="progress-text" id="progressText">正在处理...</div>
             </div>
 
+            <!-- Batch Progress Section -->
+            <div id="batchProgressSection" class="batch-progress-section hidden">
+                <div class="batch-progress-header">
+                    <h4>批量生成进度</h4>
+                    <div class="batch-progress-bar">
+                        <div class="batch-progress-fill" id="batchProgressFill"></div>
+                    </div>
+                    <div class="batch-progress-text" id="batchProgressText">0/0 完成</div>
+                </div>
+                <div class="individual-progress-container" id="individualProgressContainer"></div>
+                <div class="batch-actions">
+                    <button class="btn btn-info" onclick="downloadCurrentBatch()" id="downloadCurrentBatchBtn" style="display: none;">
+                        <i class="fas fa-download"></i> 下载当前已完成
+                    </button>
+                    <button class="btn btn-primary" onclick="downloadCompleteBatch()" id="downloadCompleteBatchBtn" style="display: none;">
+                        <i class="fas fa-download"></i> 下载全部
+                    </button>
+                </div>
+            </div>
+
             <!-- Results Section -->
             <div id="resultsSection" class="results-section hidden">
-                <h3>生成结果</h3>
+                <div class="results-header">
+                    <h3>生成结果</h3>
+                    <div class="results-actions" id="resultsActions" style="display: none;">
+                        <button class="btn btn-info" onclick="downloadSelectedImages()">
+                            <i class="fas fa-download"></i> 下载选中
+                        </button>
+                        <button class="btn btn-primary" onclick="downloadAllResults()">
+                            <i class="fas fa-download"></i> 下载全部
+                        </button>
+                    </div>
+                </div>
                 <div id="resultsContainer" class="results-container"></div>
             </div>
         </main>

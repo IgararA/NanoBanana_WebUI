@@ -3,6 +3,11 @@ let currentTab = 'generate';
 let uploadedImages = [];
 let currentGenerationId = null;
 let pollingInterval = null;
+let currentBatchId = null;
+let batchPollingInterval = null;
+let completedGenerations = new Set();
+let batchImages = new Map(); // {generation_index: images}
+let selectedImages = new Set();
 
 // Initialize the application
 document.addEventListener('DOMContentLoaded', function() {
@@ -93,7 +98,8 @@ function switchTab(tabName) {
     
     // Clear results when switching tabs
     clearResults();
-    
+    clearBatchResults();
+
     // Clear uploaded images when switching away from edit tab
     if (tabName !== 'edit') {
         clearUploadImages();
@@ -225,23 +231,23 @@ function setProxy() {
 // Image generation
 function generateImage() {
     const prompt = document.getElementById('prompt').value.trim();
-    
+
     if (!prompt) {
         showNotification('请输入图片描述', 'error');
         return;
     }
-    
+
     // Check if API key is set
     if (!document.getElementById('apiKey').value.trim()) {
         showNotification('请先设置 API Key', 'error');
         toggleSettings();
         return;
     }
-    
+
     // Show progress
     showProgress();
     updateStatus('正在生成图片...', 'info');
-    
+
     // Start generation
     fetch('/api/generate_image', {
         method: 'POST',
@@ -265,6 +271,63 @@ function generateImage() {
         showNotification('生成失败: ' + error.message, 'error');
         hideProgress();
         updateStatus('生成失败', 'error');
+    });
+}
+
+// Concurrent image generation
+function generateConcurrentImages() {
+    const prompt = document.getElementById('prompt').value.trim();
+    const numImages = parseInt(document.getElementById('numImages').value);
+
+    if (!prompt) {
+        showNotification('请输入图片描述', 'error');
+        return;
+    }
+
+    // Check if API key is set
+    if (!document.getElementById('apiKey').value.trim()) {
+        showNotification('请先设置 API Key', 'error');
+        toggleSettings();
+        return;
+    }
+
+    // Reset batch state
+    currentBatchId = null;
+    completedGenerations.clear();
+    batchImages.clear();
+    selectedImages.clear();
+
+    // Show batch progress
+    showBatchProgress();
+    setupIndividualProgressDisplays(numImages);
+    updateStatus(`正在并发生成 ${numImages} 张图片...`, 'info');
+
+    // Start concurrent generation
+    fetch('/api/generate_concurrent_images', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            prompt: prompt,
+            num_images: numImages
+        })
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            currentBatchId = data.batch_id;
+            startBatchPolling();
+        } else {
+            showNotification(data.message, 'error');
+            hideBatchProgress();
+            updateStatus('并发生成失败', 'error');
+        }
+    })
+    .catch(error => {
+        showNotification('并发生成失败: ' + error.message, 'error');
+        hideBatchProgress();
+        updateStatus('并发生成失败', 'error');
     });
 }
 
@@ -324,6 +387,74 @@ function editImage() {
         showNotification('编辑失败: ' + error.message, 'error');
         hideProgress();
         updateStatus('编辑失败', 'error');
+    });
+}
+
+// Concurrent image editing
+function editConcurrentImages() {
+    const prompt = document.getElementById('editPrompt').value.trim();
+    const numEdits = parseInt(document.getElementById('numEdits').value);
+
+    if (!prompt) {
+        showNotification('请输入编辑描述', 'error');
+        return;
+    }
+
+    if (uploadedImages.length === 0) {
+        showNotification('请先上传要编辑的图片', 'error');
+        return;
+    }
+
+    // Check if API key is set
+    if (!document.getElementById('apiKey').value.trim()) {
+        showNotification('请先设置 API Key', 'error');
+        toggleSettings();
+        return;
+    }
+
+    // Reset batch state
+    currentBatchId = null;
+    completedGenerations.clear();
+    batchImages.clear();
+    selectedImages.clear();
+
+    // Show batch progress
+    showBatchProgress();
+    setupIndividualProgressDisplays(numEdits);
+    updateStatus(`正在并发编辑 ${numEdits} 个版本...`, 'info');
+
+    // Create form data
+    const formData = new FormData();
+    formData.append('prompt', prompt);
+    formData.append('num_edits', numEdits);
+
+    // Add images from uploadedImages array
+    uploadedImages.forEach(image => {
+        if (image.file) {
+            formData.append('images', image.file);
+        }
+    });
+
+    // Start concurrent editing
+    fetch('/api/edit_concurrent_images', {
+        method: 'POST',
+        body: formData
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            currentBatchId = data.batch_id;
+            startBatchPolling();
+        } else {
+            showNotification(data.message, 'error');
+            hideBatchProgress();
+            updateStatus('并发编辑失败', 'error');
+        }
+    })
+    .catch(error => {
+        showNotification('并发编辑失败: ' + error.message, 'error');
+        hideBatchProgress();
+        updateStatus('并发编辑失败', 'error');
     });
 }
 
@@ -578,6 +709,70 @@ function updateProgress(percent, message) {
     document.getElementById('progressText').textContent = message;
 }
 
+// Batch progress tracking
+function showBatchProgress() {
+    document.getElementById('batchProgressSection').classList.remove('hidden');
+    document.getElementById('resultsSection').classList.add('hidden');
+    updateBatchProgress(0, 0, '正在初始化批量生成...');
+}
+
+function hideBatchProgress() {
+    document.getElementById('batchProgressSection').classList.add('hidden');
+}
+
+function updateBatchProgress(completed, total, message) {
+    const progressPercent = total > 0 ? (completed / total) * 100 : 0;
+    document.getElementById('batchProgressFill').style.width = progressPercent + '%';
+    document.getElementById('batchProgressText').textContent = `${completed}/${total} 完成 - ${message}`;
+}
+
+function setupIndividualProgressDisplays(numGenerations) {
+    const container = document.getElementById('individualProgressContainer');
+    container.innerHTML = '';
+
+    for (let i = 0; i < numGenerations; i++) {
+        const progressItem = document.createElement('div');
+        progressItem.className = 'individual-progress-item';
+        progressItem.id = `individualProgress_${i}`;
+        progressItem.innerHTML = `
+            <div class="individual-progress-info">
+                <span class="individual-progress-title">生成 ${i + 1}</span>
+                <span class="individual-progress-status">等待中</span>
+            </div>
+            <div class="individual-progress-bar">
+                <div class="individual-progress-fill" style="width: 0%"></div>
+            </div>
+            <div class="individual-progress-images" id="individualImages_${i}"></div>
+        `;
+        container.appendChild(progressItem);
+    }
+}
+
+function updateIndividualProgress(index, status, progress = 0, message = '', images = []) {
+    const progressItem = document.getElementById(`individualProgress_${index}`);
+    if (!progressItem) return;
+
+    const statusElement = progressItem.querySelector('.individual-progress-status');
+    const progressFill = progressItem.querySelector('.individual-progress-fill');
+    const imagesContainer = document.getElementById(`individualImages_${index}`);
+
+    statusElement.textContent = message || status;
+    progressFill.style.width = progress + '%';
+
+    // Add images when completed
+    if (images && images.length > 0) {
+        imagesContainer.innerHTML = '';
+        images.forEach((image, imgIndex) => {
+            const imgElement = document.createElement('img');
+            imgElement.src = image.base64;
+            imgElement.alt = `生成 ${index + 1} - 图片 ${imgIndex + 1}`;
+            imgElement.className = 'individual-result-image';
+            imgElement.onclick = () => viewImage(image.base64);
+            imagesContainer.appendChild(imgElement);
+        });
+    }
+}
+
 // Polling for generation status
 function startPolling() {
     if (pollingInterval) {
@@ -611,6 +806,62 @@ function startPolling() {
     }, 1000);
 }
 
+// Batch polling for concurrent generations
+function startBatchPolling() {
+    if (batchPollingInterval) {
+        clearInterval(batchPollingInterval);
+    }
+
+    batchPollingInterval = setInterval(() => {
+        fetch(`/api/batch_status/${currentBatchId}`)
+        .then(response => response.json())
+        .then(data => {
+            if (data.batch_id) {
+                updateBatchProgress(data.completed_generations, data.total_generations, data.batch_status);
+
+                // Update individual progress displays
+                Object.values(data.generations).forEach(gen => {
+                    if (gen.generation_index !== undefined) {
+                        updateIndividualProgress(
+                            gen.generation_index,
+                            gen.status,
+                            gen.progress,
+                            gen.message,
+                            gen.images
+                        );
+                    }
+                });
+
+                // Show download buttons when there are completed images
+                if (data.completed_images && data.completed_images.length > 0) {
+                    document.getElementById('downloadCurrentBatchBtn').style.display = 'inline-block';
+                }
+
+                if (data.batch_status === 'completed' || data.batch_status === 'partially_completed' || data.batch_status === 'failed') {
+                    clearInterval(batchPollingInterval);
+                    hideBatchProgress();
+                    showBatchResults(data.completed_images);
+                    updateStatus('批量生成完成', 'success');
+                    loadHistory(); // Refresh history
+
+                    // Show download all button
+                    if (data.completed_images && data.completed_images.length > 0) {
+                        document.getElementById('downloadCompleteBatchBtn').style.display = 'inline-block';
+                    }
+                }
+            } else {
+                showNotification(data.message, 'error');
+                clearInterval(batchPollingInterval);
+                hideBatchProgress();
+                updateStatus('批量生成失败', 'error');
+            }
+        })
+        .catch(error => {
+            console.error('Error polling batch status:', error);
+        });
+    }, 1000);
+}
+
 // Results display
 function showResults(images) {
     const container = document.getElementById('resultsContainer');
@@ -639,11 +890,151 @@ function showResults(images) {
 function clearResults() {
     document.getElementById('resultsSection').classList.add('hidden');
     document.getElementById('resultsContainer').innerHTML = '';
+    document.getElementById('resultsActions').style.display = 'none';
+    selectedImages.clear();
+}
+
+function clearBatchResults() {
+    // Stop batch polling if active
+    if (batchPollingInterval) {
+        clearInterval(batchPollingInterval);
+        batchPollingInterval = null;
+    }
+
+    // Hide batch progress and reset UI
+    hideBatchProgress();
+
+    // Reset batch state
+    currentBatchId = null;
+    completedGenerations.clear();
+    batchImages.clear();
+    selectedImages.clear();
+
+    // Hide download buttons
+    document.getElementById('downloadCurrentBatchBtn').style.display = 'none';
+    document.getElementById('downloadCompleteBatchBtn').style.display = 'none';
+}
+
+function showBatchResults(images) {
+    const container = document.getElementById('resultsContainer');
+    container.innerHTML = '';
+
+    if (!images || images.length === 0) {
+        container.innerHTML = '<p style="text-align: center; color: #718096;">没有生成的图片</p>';
+        return;
+    }
+
+    // Group images by generation index
+    const groupedImages = {};
+    images.forEach(image => {
+        const index = image.generation_index || 0;
+        if (!groupedImages[index]) {
+            groupedImages[index] = [];
+        }
+        groupedImages[index].push(image);
+    });
+
+    // Display grouped images
+    Object.entries(groupedImages).forEach(([index, imageGroup]) => {
+        const groupContainer = document.createElement('div');
+        groupContainer.className = 'result-group';
+
+        const groupTitle = document.createElement('h4');
+        groupTitle.textContent = `生成 ${parseInt(index) + 1}`;
+        groupTitle.style.marginBottom = '10px';
+        groupContainer.appendChild(groupTitle);
+
+        const imagesContainer = document.createElement('div');
+        imagesContainer.className = 'result-images-group';
+
+        imageGroup.forEach((image, imgIndex) => {
+            const resultItem = document.createElement('div');
+            resultItem.className = 'result-item';
+
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.className = 'result-checkbox';
+            checkbox.value = image.filename;
+            checkbox.onchange = () => toggleImageSelection(image.filename, checkbox.checked);
+
+            const imgElement = document.createElement('img');
+            imgElement.src = image.base64;
+            imgElement.alt = `生成 ${parseInt(index) + 1} - 图片 ${imgIndex + 1}`;
+            imgElement.onclick = () => viewImage(image.base64);
+
+            const imageInfo = document.createElement('div');
+            imageInfo.className = 'result-info';
+            imageInfo.innerHTML = `
+                <span class="result-index">图片 ${imgIndex + 1}</span>
+                <button class="btn btn-small btn-primary" onclick="downloadImage('${image.filename}')">
+                    <i class="fas fa-download"></i> 下载
+                </button>
+            `;
+
+            resultItem.appendChild(checkbox);
+            resultItem.appendChild(imgElement);
+            resultItem.appendChild(imageInfo);
+            imagesContainer.appendChild(resultItem);
+        });
+
+        groupContainer.appendChild(imagesContainer);
+        container.appendChild(groupContainer);
+    });
+
+    document.getElementById('resultsSection').classList.remove('hidden');
+    document.getElementById('resultsActions').style.display = 'block';
 }
 
 // Image actions
 function downloadImage(filename) {
     window.open(`/api/download/${filename}`, '_blank');
+}
+
+function viewImage(base64Data) {
+    window.open(base64Data, '_blank');
+}
+
+function toggleImageSelection(filename, isSelected) {
+    if (isSelected) {
+        selectedImages.add(filename);
+    } else {
+        selectedImages.delete(filename);
+    }
+}
+
+function downloadSelectedImages() {
+    if (selectedImages.size === 0) {
+        showNotification('请先选择要下载的图片', 'warning');
+        return;
+    }
+
+    selectedImages.forEach(filename => {
+        downloadImage(filename);
+    });
+}
+
+function downloadAllResults() {
+    if (!currentBatchId) {
+        showNotification('没有可下载的批量图片', 'warning');
+        return;
+    }
+    window.open(`/api/download_batch/${currentBatchId}`, '_blank');
+}
+
+function downloadCurrentBatch() {
+    if (!currentBatchId) {
+        showNotification('没有可下载的批量图片', 'warning');
+        return;
+    }
+    window.open(`/api/download_batch/${currentBatchId}`, '_blank');
+}
+
+function downloadCompleteBatch() {
+    if (!currentBatchId) {
+        showNotification('没有可下载的批量图片', 'warning');
+        return;
+    }
+    window.open(`/api/download_batch/${currentBatchId}`, '_blank');
 }
 
 function copyImage(base64Data) {
@@ -685,40 +1076,84 @@ function loadHistory() {
 function displayHistory(history) {
     const historyList = document.getElementById('historyList');
     historyList.innerHTML = '';
-    
+
     if (history.length === 0) {
         historyList.innerHTML = '<p style="text-align: center; color: #718096;">暂无历史记录</p>';
         return;
     }
-    
+
     history.forEach(item => {
         const historyItem = document.createElement('div');
         historyItem.className = 'history-item';
-        
-        const typeText = item.type === 'text2image' ? '文生图' : '图片编辑';
+
+        let typeText = '';
+        switch (item.type) {
+            case 'text2image':
+                typeText = '文生图';
+                break;
+            case 'image_edit':
+                typeText = '图片编辑';
+                break;
+            case 'concurrent_text2image':
+                typeText = `并发生图 (${item.num_generations || 0}张)`;
+                break;
+            case 'concurrent_image_edit':
+                typeText = `并发编辑 (${item.num_generations || 0}个版本)`;
+                break;
+            default:
+                typeText = '未知类型';
+        }
+
         const timestamp = new Date(item.timestamp).toLocaleString('zh-CN');
-        
+
         let imagePreview = '';
-        const images = item.type === 'text2image' ? item.images : item.edited_images;
-        
+        let images = [];
+
+        // Get images based on type
+        if (item.type === 'text2image' || item.type === 'concurrent_text2image') {
+            images = item.images || [];
+        } else if (item.type === 'image_edit' || item.type === 'concurrent_image_edit') {
+            images = item.edited_images || [];
+        }
+
         if (images && images.length > 0) {
+            // Limit preview to first 6 images
+            const previewImages = images.slice(0, 6);
             imagePreview = '<div class="history-images">';
-            images.forEach((image, index) => {
-                imagePreview += `<img src="${image.base64}" alt="Result ${index + 1}" onclick="viewHistoryImage('${image.base64}')">`;
+            previewImages.forEach((image, index) => {
+                const generationInfo = image.generation_index !== undefined ?
+                    ` (生成${image.generation_index + 1})` : '';
+                imagePreview += `<img src="${image.base64}" alt="Result ${index + 1}${generationInfo}" onclick="viewHistoryImage('${image.base64}')" title="生成${(image.generation_index || 0) + 1} - 图片${index + 1}">`;
             });
+
+            // Show count if there are more images
+            if (images.length > 6) {
+                imagePreview += `<div class="history-more">+${images.length - 6} 更多图片</div>`;
+            }
+
             imagePreview += '</div>';
         }
-        
+
+        // Add additional info for concurrent operations
+        let additionalInfo = '';
+        if (item.type === 'concurrent_text2image' || item.type === 'concurrent_image_edit') {
+            additionalInfo = `<div class="history-concurrent-info">
+                <span>并发数量: ${item.num_generations || 0}</span>
+                <span>实际生成: ${images.length}张</span>
+            </div>`;
+        }
+
         historyItem.innerHTML = `
             <h4>${typeText}</h4>
             <div class="history-meta">
                 <span>${timestamp}</span>
                 <span>用时: ${Math.round(item.generation_time)}秒</span>
             </div>
+            ${additionalInfo}
             <p>${item.prompt}</p>
             ${imagePreview}
         `;
-        
+
         historyList.appendChild(historyItem);
     });
 }
